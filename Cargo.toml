@@ -1,0 +1,13 @@
+[package]
+name = "errgroup-guru"
+version = "0.1.0"
+edition = "2024"
+description = "Go errgroup-style task groups for Rust - run tasks on threads, wait for all and get the first error, with concurrency limits, zero dependencies"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/StarcevAlexander/errgroup-guru"
+homepage = "https://github.com/StarcevAlexander/errgroup-guru"
+readme = "README.md"
+keywords = ["errgroup", "concurrency", "threads", "tasks", "error-handling"]
+categories = ["concurrency", "rust-patterns"]
+
+[dependencies]
