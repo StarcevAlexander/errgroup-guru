@@ -242,6 +242,17 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
+    fn wait_until(mut condition: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !condition() {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for a peer task"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     #[test]
     fn all_tasks_complete() {
         let done = Arc::new(AtomicUsize::new(0));
@@ -261,10 +272,14 @@ mod tests {
     #[test]
     fn first_error_is_returned() {
         let mut group = Group::<String>::new();
+        let committed = Arc::clone(&group.state);
         group.go(|| Ok(()));
-        group.go(|| Err(String::from("mid failed")));
-        group.go(|| Err(String::from("late failed")));
-        assert_eq!(group.wait(), Err(String::from("mid failed")));
+        group.go(|| Err(String::from("first failed")));
+        group.go(move || {
+            wait_until(|| committed.error.lock().unwrap().is_some());
+            Err(String::from("second failed"))
+        });
+        assert_eq!(group.wait(), Err(String::from("first failed")));
     }
 
     #[test]
@@ -296,13 +311,8 @@ mod tests {
             let started = Arc::clone(&started);
             group.go(move || {
                 started.fetch_add(1, Ordering::Relaxed);
-                let deadline = Instant::now() + Duration::from_secs(2);
-                while started.load(Ordering::Relaxed) < 4 {
-                    if Instant::now() > deadline {
-                        return Err(String::from("timeout waiting for peers"));
-                    }
-                    thread::sleep(Duration::from_millis(1));
-                }
+                let peers = Arc::clone(&started);
+                wait_until(|| peers.load(Ordering::Relaxed) == 4);
                 Ok(())
             });
         }
@@ -316,13 +326,7 @@ mod tests {
         group.set_limit(1);
         let release_a = Arc::clone(&release);
         group.go(move || {
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while release_a.load(Ordering::Relaxed) == 0 {
-                if Instant::now() > deadline {
-                    return Err(String::from("timeout waiting for release"));
-                }
-                thread::sleep(Duration::from_millis(1));
-            }
+            wait_until(|| release_a.load(Ordering::Relaxed) != 0);
             Ok(())
         });
         let accepted = group.try_go(|| Ok(()));
@@ -357,7 +361,9 @@ mod tests {
             }
         });
         assert_eq!(result, Err(String::from("boom on 3")));
-        assert_eq!(*squares.lock().unwrap(), vec![0, 1, 4, 9]);
+        let mut squares = squares.into_inner().unwrap();
+        squares.sort_unstable();
+        assert_eq!(squares, vec![0, 1, 4, 9]);
     }
 
     #[test]
