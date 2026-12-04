@@ -1,13 +1,23 @@
+#![deny(missing_docs)]
+
+//! Go errgroup-style goroutine groups: spawn fallible tasks, keep the
+//! first error, wait for all, with optional concurrency limits and a
+//! scoped variant for borrowed environments.
+
 use std::panic;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle, Scope, ScopedJoinHandle};
 
+/// An owning group of fallible threads; `wait` joins them all and
+/// returns the first error.
 pub struct Group<E> {
     handles: Vec<JoinHandle<()>>,
     state: Arc<State<E>>,
     limit: Option<usize>,
 }
 
+/// A scoped group spawning tasks that may borrow from `'env`; joined
+/// inside [`scope`].
 pub struct ScopedGroup<'scope, 'env, E> {
     scope: &'scope Scope<'scope, 'env>,
     handles: Vec<ScopedJoinHandle<'scope, ()>>,
@@ -71,6 +81,7 @@ impl<E> Default for Group<E> {
 }
 
 impl<E> Group<E> {
+    /// An empty group with no concurrency limit.
     pub fn new() -> Self {
         Self {
             handles: Vec::new(),
@@ -79,18 +90,22 @@ impl<E> Group<E> {
         }
     }
 
+    /// Caps the number of concurrently running tasks.
     pub fn set_limit(&mut self, limit: usize) {
         self.limit = Some(limit.max(1));
     }
 
+    /// Number of spawned tasks.
     pub fn len(&self) -> usize {
         self.handles.len()
     }
 
+    /// Whether no task was spawned.
     pub fn is_empty(&self) -> bool {
         self.handles.is_empty()
     }
 
+    /// Joins every task; returns the first committed error, if any.
     pub fn wait(&mut self) -> Result<(), E> {
         for handle in self.handles.drain(..) {
             if let Err(payload) = handle.join() {
@@ -105,6 +120,7 @@ impl<E> Group<E> {
 }
 
 impl<E: Send + 'static> Group<E> {
+    /// Spawns `f`, blocking when the limit is reached.
     pub fn go<F>(&mut self, f: F)
     where
         F: FnOnce() -> Result<(), E> + Send + 'static,
@@ -124,6 +140,7 @@ impl<E: Send + 'static> Group<E> {
         }));
     }
 
+    /// Spawns `f` only if the limit has a free slot; `false` when full.
     pub fn try_go<F>(&mut self, f: F) -> bool
     where
         F: FnOnce() -> Result<(), E> + Send + 'static,
@@ -156,18 +173,22 @@ impl<'scope, 'env, E: Send + 'env> ScopedGroup<'scope, 'env, E> {
         }
     }
 
+    /// Caps the number of concurrently running tasks.
     pub fn set_limit(&mut self, limit: usize) {
         self.limit = Some(limit.max(1));
     }
 
+    /// Number of spawned tasks.
     pub fn len(&self) -> usize {
         self.handles.len()
     }
 
+    /// Whether no task was spawned.
     pub fn is_empty(&self) -> bool {
         self.handles.is_empty()
     }
 
+    /// Spawns `f` on the scoped group, blocking when the limit is reached.
     pub fn go<F>(&mut self, f: F)
     where
         F: FnOnce() -> Result<(), E> + Send + 'env,
@@ -187,6 +208,7 @@ impl<'scope, 'env, E: Send + 'env> ScopedGroup<'scope, 'env, E> {
         }));
     }
 
+    /// Spawns `f` only if the limit has a free slot; `false` when full.
     pub fn try_go<F>(&mut self, f: F) -> bool
     where
         F: FnOnce() -> Result<(), E> + Send + 'env,
@@ -217,6 +239,8 @@ impl<'scope, 'env, E: Send + 'env> ScopedGroup<'scope, 'env, E> {
     }
 }
 
+/// Runs `f` with a scoped group; returns its value plus the group's
+/// first error after all tasks join.
 pub fn scope<'env, E, F, R>(f: F) -> (R, Result<(), E>)
 where
     E: Send + 'env,
